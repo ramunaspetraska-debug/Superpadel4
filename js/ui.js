@@ -7,7 +7,10 @@ function esc(str) {
 
 document.addEventListener('click', e => {
     const elPlayer = e.target.closest('[data-player]');
-    if (elPlayer) openPlayerCard(elPlayer.dataset.player);
+    if (!elPlayer) return;
+    // Statistikos lange kortelė rodo pagal pasirinktą turnyro filtrą; turnyro lentelėje — visų turnyrų (kaip anksčiau)
+    const scope = elPlayer.closest('#global-stats-body') ? (el('stat-tournament')?.value || 'CURRENT') : 'ALL';
+    openPlayerCard(elPlayer.dataset.player, scope);
 });
 
 function el(id) { return document.getElementById(id); }
@@ -222,25 +225,39 @@ function computeBestPartner(matchesArr, playersArr, name) {
     return { partnerName, text: `(${bp.w} perg.${tiesTxt} iš ${bp.mp} · ${sdTxt})` };
 }
 
-function openPlayerCard(name) {
+// scope: 'ALL' — visi turnyrai (numatyta, turnyro lentelėje); 'CURRENT' — dabartinis turnyras;
+// kitaip — išsaugoto turnyro id (statistikos lango filtras).
+function openPlayerCard(name, scope) {
     try {
-        let cM = []; safeArr(savedTournaments).forEach(t => { if(t && t.id !== currentTid && Array.isArray(t.matches)) cM.push(...safeArr(t.matches)); }); cM.push(...safeArr(matches));
-        let cP = []; safeArr(savedTournaments).forEach(t => { if(t && t.id !== currentTid && Array.isArray(t.players)) cP.push(...safeArr(t.players)); }); cP.push(...safeArr(players));
+        scope = scope || 'ALL';
+        let cM = [], cP = [], statTitle = 'Vietinė Karjeros Statistika', tournMatches = safeArr(matches);
+        if (scope === 'CURRENT') {
+            cM = [...safeArr(matches)]; cP = [...safeArr(players)];
+            statTitle = 'Dabartinio turnyro statistika';
+        } else if (scope === 'ALL') {
+            safeArr(savedTournaments).forEach(t => { if(t && t.id !== currentTid && Array.isArray(t.matches)) cM.push(...safeArr(t.matches)); }); cM.push(...safeArr(matches));
+            safeArr(savedTournaments).forEach(t => { if(t && t.id !== currentTid && Array.isArray(t.players)) cP.push(...safeArr(t.players)); }); cP.push(...safeArr(players));
+        } else {
+            const t = safeArr(savedTournaments).find(x => x && x.id === scope); if (!t) return;
+            cM = [...safeArr(t.matches)]; cP = [...safeArr(t.players)]; tournMatches = cM;
+            statTitle = 'Turnyro statistika: ' + (t.name || 'Turnyras');
+        }
         const uP = []; const seen = new Set(); cP.forEach(p => { if(p && p.name && !seen.has(p.name)){ seen.add(p.name); uP.push(p); } });
-        
+
         const stats = calculateResults(cM, uP, false).find(x => x.name === name); if(!stats) return;
-        // C variantas: karjeros (visų turnyrų) IR šio turnyro geriausias partneris.
-        const careerBP = computeBestPartner(cM, uP, name);
-        const tournBP = computeBestPartner(safeArr(matches), uP, name);
+        // Visų turnyrų režime — karjeros IR šio turnyro geriausias partneris; vieno turnyro režime — tik to turnyro.
+        const careerBP = scope === 'ALL' ? computeBestPartner(cM, uP, name) : null;
+        const tournBP = computeBestPartner(tournMatches, uP, name);
         let bestPartner = careerBP ? careerBP.partnerName : "Nėra";
         let maxText = careerBP ? careerBP.text : "";
-        
+
         let globalRating = 300;
         let tierName = "D (Naujokas)";
         let barColor = "bg-green-500";
         let textColor = "text-green-600";
 
-        let localP = players.find(x => x.name === name);
+        // Reitingas — dabartinio turnyro žaidėjo; jei jo ten nėra (senas turnyras) — paskutinis žinomas iš rodomų turnyrų
+        let localP = players.find(x => x.name === name) || [...cP].reverse().find(x => x && x.name === name);
         if (localP && localP.rating) { globalRating = localP.rating; }
 
         // Slenksčiai IDENTIŠKI logic.js tier skaičiavimui (851/701/551/451/351) — kad kortelė nerodytų kitos lygos nei DB
@@ -264,17 +281,17 @@ function openPlayerCard(name) {
                     <div class="flex justify-between items-end mb-1"><span class="text-[10px] font-black uppercase tracking-widest ${textColor}">${tierName}</span><span class="text-xs font-black text-slate-700">${globalRating} <span class="text-[9px] font-bold text-slate-400">/ 1000 pts</span></span></div>
                     <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner relative"><div class="h-full ${barColor} transition-all duration-1000 ease-out rounded-full" style="width: ${(globalRating / 1000) * 100}%"></div></div>
                 </div>
-                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 border-t border-slate-100 pt-4">Vietinė Karjeros Statistika</p>
+                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 border-t border-slate-100 pt-4">${esc(statTitle)}</p>
                 <div class="grid grid-cols-2 gap-4 mb-5"><div class="bg-slate-50 p-4 rounded-2xl border border-slate-100"><div class="text-3xl font-black text-slate-800">${stats.mp}</div><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Mačai</div></div><div class="bg-green-50 p-4 rounded-2xl border border-green-100"><div class="text-3xl font-black text-green-600">${winPerc}%</div><div class="text-[9px] font-black text-green-600 uppercase tracking-widest">Pergalės</div></div></div>
                 <div class="flex justify-center gap-6 mb-6 font-bold text-sm"><div class="text-center"><span class="block text-green-600 text-xl">${stats.w}</span><span class="text-[9px] text-slate-400 uppercase">Laimėta</span></div><div class="text-center"><span class="block text-slate-400 text-xl">${stats.t}</span><span class="text-[9px] text-slate-400 uppercase">Lygios</span></div><div class="text-center"><span class="block text-red-500 text-xl">${stats.l}</span><span class="text-[9px] text-slate-400 uppercase">Pralaimėta</span></div></div>
                 <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-100">
                     <div class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-2">Geriausias Partneris</div>
                     <div class="space-y-2">
-                        <div class="flex items-baseline justify-between gap-2">
+                        ${scope === 'ALL' ? `<div class="flex items-baseline justify-between gap-2">
                             <span class="text-[9px] font-bold text-indigo-300 uppercase tracking-wider">Karjeros</span>
                             <span class="font-bold text-indigo-900 text-right">${bestPartner} <span class="text-xs text-indigo-500 font-normal">${maxText}</span></span>
-                        </div>
-                        <div class="flex items-baseline justify-between gap-2 pt-2 border-t border-indigo-100">
+                        </div>` : ''}
+                        <div class="flex items-baseline justify-between gap-2 ${scope === 'ALL' ? 'pt-2 border-t border-indigo-100' : ''}">
                             <span class="text-[9px] font-bold text-indigo-300 uppercase tracking-wider">Šiame turnyre</span>
                             <span class="font-bold text-indigo-900 text-right">${tournBP ? tournBP.partnerName : "Nėra"} <span class="text-xs text-indigo-500 font-normal">${tournBP ? tournBP.text : ""}</span></span>
                         </div>
