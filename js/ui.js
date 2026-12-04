@@ -5,7 +5,12 @@ function esc(str) {
     return String(str).replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[m]);
 }
 
+// Atidarytos žaidėjo kortelės būsena: vardas ir „šio turnyro“ apimtis (CURRENT arba turnyro id) jungikliui
+let cardState = { name: null, base: 'CURRENT' };
+
 document.addEventListener('click', e => {
+    const scopeBtn = e.target.closest('[data-card-scope]');
+    if (scopeBtn) { if (cardState.name) openPlayerCard(cardState.name, scopeBtn.dataset.cardScope, true); return; }
     const elPlayer = e.target.closest('[data-player]');
     if (!elPlayer) return;
     // Statistikos lange kortelė rodo pagal pasirinktą turnyro filtrą; turnyro lentelėje — visų turnyrų (kaip anksčiau)
@@ -341,10 +346,11 @@ function ltPergales(n) {
 
 // scope: 'ALL' — visi turnyrai (numatyta, turnyro lentelėje); 'CURRENT' — dabartinis turnyras;
 // kitaip — išsaugoto turnyro id (statistikos lango filtras).
-function openPlayerCard(name, scope) {
+// keepBase — perjungta kortelės jungikliu („Šis turnyras / Visi turnyrai“), „šio turnyro“ apimtis nesikeičia.
+function openPlayerCard(name, scope, keepBase) {
     try {
         scope = scope || 'ALL';
-        let cM = [], cP = [], statTitle = 'Vietinė Karjeros Statistika', tournMatches = safeArr(matches);
+        let cM = [], cP = [], statTitle = 'Vietinė karjeros statistika', tournMatches = safeArr(matches);
         if (scope === 'CURRENT') {
             cM = [...safeArr(matches)]; cP = [...safeArr(players)];
             statTitle = 'Dabartinio turnyro statistika';
@@ -359,6 +365,10 @@ function openPlayerCard(name, scope) {
         const uP = []; const seen = new Set(); cP.forEach(p => { if(p && p.name && !seen.has(p.name)){ seen.add(p.name); uP.push(p); } });
 
         const stats = calculateResults(cM, uP, false).find(x => x.name === name); if(!stats) return;
+        if (!keepBase) cardState = { name, base: scope === 'ALL' ? 'CURRENT' : scope };
+        const baseScope = cardState.base;
+        const baseT = baseScope === 'CURRENT' ? null : safeArr(savedTournaments).find(x => x && x.id === baseScope);
+        const baseAvail = safeArr(baseScope === 'CURRENT' ? players : (baseT ? baseT.players : [])).some(p => p && p.name === name);
         // Visų turnyrų režime — karjeros IR šio turnyro geriausias partneris; vieno turnyro režime — tik to turnyro.
         const careerBP = scope === 'ALL' ? computeBestPartner(cM, uP, name) : null;
         const tournBP = computeBestPartner(tournMatches, uP, name);
@@ -391,31 +401,30 @@ function openPlayerCard(name, scope) {
         }
         const dif = stats.dif || 0;
         const difTxt = (dif > 0 ? '+' : '') + dif;
-        const difColor = dif > 0 ? 'text-green-600' : (dif < 0 ? 'text-red-500' : 'text-slate-500');
         const avgPts = stats.mp > 0 ? (stats.sw / stats.mp).toFixed(1).replace('.', ',') : '0';
         const last5 = log.slice(-5);
         let streak = 0; for (let i = log.length - 1; i >= 0 && log[i].res === 'W'; i--) streak++;
         let bestStreak = 0, run = 0; log.forEach(r => { run = r.res === 'W' ? run + 1 : 0; if (run > bestStreak) bestStreak = run; });
         let bigWin = null; log.forEach(r => { if (r.res === 'W' && (!bigWin || (r.myS - r.enS) >= (bigWin.myS - bigWin.enS))) bigWin = r; });
-        const dot = r => r.res === 'W' ? '<span class="w-6 h-6 rounded-full bg-green-500 text-white text-[11px] font-black flex items-center justify-center" title="Laimėta">✓</span>'
-            : r.res === 'L' ? '<span class="w-6 h-6 rounded-full bg-red-500 text-white text-[11px] font-black flex items-center justify-center" title="Pralaimėta">✕</span>'
-            : '<span class="w-6 h-6 rounded-full bg-slate-300 text-white text-[11px] font-black flex items-center justify-center" title="Lygiosios">=</span>';
+        const dotCls = 'w-8 h-8 rounded-full text-white text-sm font-black flex items-center justify-center shrink-0';
+        const dot = r => r.res === 'W' ? `<span class="${dotCls} bg-green-500" title="Laimėta">✓</span>`
+            : r.res === 'L' ? `<span class="${dotCls} bg-red-500" title="Pralaimėta">✕</span>`
+            : `<span class="${dotCls} bg-slate-300" title="Lygiosios">=</span>`;
         const nemSd = nemesis ? ((nemesis.sd > 0 ? '+' : '') + nemesis.sd) : '';
-        // Dėžučių eilutės [pavadinimas, reikšmė (jau saugus HTML), smulkus prierašas] — ta pati forma kaip senojo „Geriausias partneris“ bloko
-        const boxRows = (rows, c, lab, sub) => rows.map((r, i) => `<div class="flex items-baseline justify-between gap-2 ${i ? `pt-2 border-t border-${c}-100` : ''}">
-                            <span class="text-[9px] font-bold text-${c}-${lab} uppercase tracking-wider text-left">${r[0]}</span>
-                            <span class="font-bold text-${c}-900 text-right">${r[1]}${r[2] ? ` <span class="text-xs text-${c}-${sub} font-normal">${r[2]}</span>` : ''}</span>
-                        </div>`).join('');
+        // Eilutės [pavadinimas, reikšmė (jau saugus HTML), prierašas]
         const peopleRows = [], extPeople = !!(worstBP || nemesis);
         if (scope === 'ALL') peopleRows.push([extPeople ? 'Geriausias partneris' : 'Karjeros', bestPartner, maxText]);
-        peopleRows.push([!extPeople ? 'Šiame turnyre' : (scope === 'ALL' ? 'Šiame turnyre' : 'Geriausias partneris'), tournBP ? tournBP.partnerName : 'Nėra', tournBP ? tournBP.text : '']);
+        peopleRows.push([(scope === 'ALL' || !extPeople) ? 'Šiame turnyre' : 'Geriausias partneris', tournBP ? tournBP.partnerName : 'Nėra', tournBP ? tournBP.text : '']);
         if (worstBP) peopleRows.push(['Mažiausiai sekėsi su', worstBP.partnerName, worstBP.text]);
-        if (nemesis) peopleRows.push(['😈 Nemezidė', esc(nemesis.name), `(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})`]);
+        if (nemesis) peopleRows.push(['Nemezidė', esc(nemesis.name), `(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})`]);
         const awardRows = [];
-        if (won > 0) awardRows.push(['Laimėti turnyrai', `🥇 ${won}`, '']);
+        if (won > 0) awardRows.push(['Laimėti turnyrai', String(won), '']);
         if (podiums > 0) awardRows.push(['Prizinės vietos', String(podiums), '']);
-        if (bigWin) awardRows.push(['Didžiausia pergalė', `${bigWin.myS}:${bigWin.enS}`, bigWin.partners.length ? `(su ${bigWin.partners.map(esc).join(', ')})` : '']);
+        if (bigWin) awardRows.push(['Didžiausia pergalė', `${bigWin.myS}:${bigWin.enS}`, bigWin.partners.length ? `su ${bigWin.partners.map(esc).join(', ')}` : '']);
         if (bestStreak >= 2) awardRows.push(['Ilgiausia pergalių serija', `${bestStreak} iš eilės`, '']);
+        // Skaičių lentelė: 3 stulpeliai, atskirti plonomis linijomis
+        const statCell = (v, l, big) => `<div class="text-center px-1 min-w-0"><div class="${big ? 'text-4xl' : 'text-3xl'} font-black text-slate-900 leading-tight whitespace-nowrap">${v}</div><div class="text-sm text-slate-500 leading-tight mt-0.5">${l}</div></div>`;
+        const statRow = (cells, big) => `<div class="grid grid-cols-3 divide-x divide-slate-200 py-3 border-b border-slate-200">${cells.map(c => statCell(c[0], c[1], big)).join('')}</div>`;
 
         let globalRating = 300;
         let tierName = "D (Naujokas)";
@@ -435,50 +444,66 @@ function openPlayerCard(name, scope) {
         else { tierName = "D (Naujokas)"; barColor = "bg-gradient-to-r from-green-400 to-green-500"; textColor = "text-green-600"; }
 
         let pPhoto = photoBank[stats.id] || null;
-        let av = pPhoto ? `<img src="${pPhoto}" class="w-24 h-24 rounded-full object-cover border-4 ${stats.gender==='F'?'border-pink-500':'border-blue-500'} mx-auto mb-4 shadow-lg">` : `<div class="w-24 h-24 rounded-full ${stats.gender==='F'?'bg-pink-500':'bg-blue-500'} mx-auto mb-4 flex items-center justify-center text-3xl font-black text-white shadow-lg">${stats.gender==='F'?'M':'V'}</div>`;
+        let av = pPhoto ? `<img src="${pPhoto}" class="w-14 h-14 rounded-full object-cover shrink-0">` : `<div class="w-14 h-14 rounded-full bg-slate-100 shrink-0 flex items-center justify-center text-2xl font-black text-slate-800">${stats.gender==='F'?'M':'V'}</div>`;
         let winPerc = stats.mp > 0 ? Math.round((stats.w / stats.mp) * 100) : 0;
-        
+        const tierTxt = tierName.replace(/\(([^)]*)\)/, (m, x) => '(' + x.toLowerCase() + ')');
+        const ratingPerc = (Math.round(globalRating / 10 * 10) / 10).toFixed(1).replace('.', ',');
+        const tabCls = on => `py-2.5 rounded-xl text-sm transition-colors ${on ? 'bg-blue-600 text-white font-black shadow-sm' : 'text-slate-600 font-semibold'}`;
+        const isAll = scope === 'ALL';
+        const tabThis = baseAvail
+            ? `<button type="button" data-card-scope="${esc(baseScope)}" class="${tabCls(!isAll)}">Šis turnyras</button>`
+            : `<button type="button" disabled class="${tabCls(false)} opacity-40">Šis turnyras</button>`;
+        const sectionTitle = t => `<h3 class="text-xl font-black text-slate-900 mb-1">${t}</h3>`;
+
         let html = `
-            <div class="relative text-center pb-4">
-                <button onclick="closeModals()" class="absolute -top-2 -right-2 text-slate-400 hover:text-slate-600 active:scale-90 transition-transform p-2"><i class="fa-solid fa-xmark text-xl"></i></button>
-                ${av}
-                <h2 class="text-2xl font-black text-slate-800 mb-1">${esc(stats.name)}</h2>
-                <div class="mb-6 px-2">
-                    <div class="flex justify-between items-end mb-1"><span class="text-[10px] font-black uppercase tracking-widest ${textColor}">${tierName}</span><span class="text-xs font-black text-slate-700">${globalRating} <span class="text-[9px] font-bold text-slate-400">/ 1000 pts</span></span></div>
-                    <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner relative"><div class="h-full ${barColor} transition-all duration-1000 ease-out rounded-full" style="width: ${(globalRating / 1000) * 100}%"></div></div>
+            <div class="text-left">
+                <div class="flex items-center justify-between mb-4">
+                    <div class="logo" style="cursor:default"><span>SUPER</span>PADEL.LT</div>
+                    <button onclick="closeModals()" class="text-slate-500 hover:text-slate-700 active:scale-90 transition-transform p-2 -mr-2"><i class="fa-solid fa-xmark text-xl"></i></button>
                 </div>
-                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 border-t border-slate-100 pt-4">${esc(statTitle)}</p>
-                <div class="grid grid-cols-3 gap-2 mb-5">
-                    <div class="bg-amber-50 px-1 py-4 rounded-2xl border border-amber-100"><div class="text-3xl font-black text-amber-600 whitespace-nowrap">${placeBig}</div><div class="text-[9px] font-black text-amber-600 uppercase tracking-wider leading-tight">${placeCap}</div></div>
-                    <div class="bg-slate-50 px-1 py-4 rounded-2xl border border-slate-100"><div class="text-3xl font-black text-slate-800">${stats.mp}</div><div class="text-[9px] font-black text-slate-400 uppercase tracking-wider leading-tight">Mačai</div></div>
-                    <div class="bg-green-50 px-1 py-4 rounded-2xl border border-green-100"><div class="text-3xl font-black text-green-600">${winPerc}%</div><div class="text-[9px] font-black text-green-600 uppercase tracking-wider leading-tight">Pergalės</div></div>
+                <div class="flex items-center gap-3 mb-5">
+                    ${av}
+                    <div class="min-w-0 flex-1 border-l border-slate-200 pl-3">
+                        <h2 class="text-xl font-black text-slate-900 leading-tight break-words">${esc(stats.name)}</h2>
+                        <div class="text-xs text-slate-500 leading-tight mt-0.5">${tierTxt}</div>
+                    </div>
+                    <div class="w-[38%] shrink-0 border-l border-slate-200 pl-3">
+                        <div class="whitespace-nowrap"><span class="text-xl font-black text-slate-900">${globalRating}</span><span class="text-xs text-slate-500"> / 1000 ELO</span></div>
+                        <div class="flex items-center gap-2 mt-1">
+                            <div class="h-2 flex-1 bg-slate-200 rounded-full overflow-hidden"><div class="h-full ${barColor} rounded-full" style="width: ${Math.min(100, (globalRating / 1000) * 100)}%"></div></div>
+                            <span class="text-[11px] text-slate-500 whitespace-nowrap">${ratingPerc}%</span>
+                        </div>
+                    </div>
                 </div>
-                <div class="grid grid-cols-3 gap-y-4 mb-5 font-bold text-sm">
-                    <div class="text-center"><span class="block text-green-600 text-xl">${stats.w}</span><span class="text-[9px] text-slate-400 uppercase">Laimėta</span></div>
-                    <div class="text-center"><span class="block text-slate-400 text-xl">${stats.t}</span><span class="text-[9px] text-slate-400 uppercase">Lygios</span></div>
-                    <div class="text-center"><span class="block text-red-500 text-xl">${stats.l}</span><span class="text-[9px] text-slate-400 uppercase">Pralaimėta</span></div>
-                    <div class="text-center"><span class="block text-slate-800 text-xl">${stats.sw || 0}</span><span class="text-[9px] text-slate-400 uppercase">Taškai</span></div>
-                    <div class="text-center"><span class="block ${difColor} text-xl">${difTxt}</span><span class="text-[9px] text-slate-400 uppercase">Skirtumas</span></div>
-                    <div class="text-center"><span class="block text-slate-800 text-xl">${avgPts}</span><span class="text-[9px] text-slate-400 uppercase">Vid. per mačą</span></div>
+                <div class="grid grid-cols-2 bg-slate-100 rounded-2xl p-1 mb-5">
+                    ${tabThis}
+                    <button type="button" data-card-scope="ALL" class="${tabCls(isAll)}">Visi turnyrai</button>
                 </div>
-                ${last5.length ? `<div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-4 mb-5 px-1">
-                    <div class="text-left"><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Forma</div>${streak >= 2 ? `<div class="text-[11px] font-black text-orange-600">🔥 ${streak} ${ltPergales(streak)} iš eilės</div>` : `<div class="text-[9px] font-bold text-slate-300">naujausias dešinėje</div>`}</div>
-                    <div class="flex items-center gap-1">${last5.map(dot).join('')}</div>
+                ${sectionTitle(esc(statTitle))}
+                ${statRow([[placeBig, placeCap], [stats.mp, 'Mačai'], [`${winPerc}&nbsp;%`, 'Pergalės']], true)}
+                ${statRow([[stats.w, 'Laimėta'], [stats.t, 'Lygiosios'], [stats.l, 'Pralaimėta']])}
+                ${statRow([[stats.sw || 0, 'Taškai'], [difTxt, 'Skirtumas'], [avgPts, 'Vid. per mačą']])}
+                ${last5.length ? `<div class="flex items-center justify-between gap-3 py-4 border-b border-slate-200">
+                    <div class="min-w-0"><div class="text-base font-black text-slate-900">Forma</div><div class="text-sm text-slate-500">${streak >= 2 ? `${streak} ${ltPergales(streak)} iš eilės` : 'naujausias dešinėje'}</div></div>
+                    <div class="flex items-center gap-1.5">${last5.map(dot).join('')}</div>
                 </div>` : ''}
-                <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-100">
-                    <div class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-2">${extPeople ? 'Partneriai ir varžovai' : 'Geriausias Partneris'}</div>
-                    <div class="space-y-2">
-                        ${boxRows(peopleRows, 'indigo', 300, 500)}
-                    </div>
+                <div class="pt-4 ${awardRows.length ? 'pb-3 border-b border-slate-200' : ''}">
+                    ${sectionTitle(extPeople ? 'Partneriai ir varžovai' : 'Geriausias partneris')}
+                    ${peopleRows.map(r => `<div class="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-3 items-baseline py-2 border-b border-slate-100 last:border-0">
+                        <div class="text-sm text-slate-500">${r[0]}</div>
+                        <div class="text-sm text-slate-600"><span class="text-base font-black text-slate-900">${r[1]}</span>${r[2] ? ' ' + r[2] : ''}</div>
+                    </div>`).join('')}
                 </div>
-                ${awardRows.length ? `<div class="bg-amber-50 p-3 rounded-xl border border-amber-100 mt-3">
-                    <div class="text-[9px] font-black text-amber-500 uppercase tracking-widest mb-2">Pasiekimai</div>
-                    <div class="space-y-2">
-                        ${boxRows(awardRows, 'amber', 400, 600)}
-                    </div>
+                ${awardRows.length ? `<div class="pt-4">
+                    ${sectionTitle('Pasiekimai')}
+                    ${awardRows.map(r => `<div class="flex items-baseline justify-between gap-3 py-2 border-b border-slate-100 last:border-0">
+                        <div class="text-sm text-slate-500">${r[0]}</div>
+                        <div class="text-right min-w-0"><span class="text-lg font-black text-slate-900">${r[1]}</span>${r[2] ? ` <span class="text-sm text-slate-600 whitespace-normal">${r[2]}</span>` : ''}</div>
+                    </div>`).join('')}
                 </div>` : ''}
             </div>`;
         safeHTML('card-content', html); let mCard = el('modal-card'); if(mCard) mCard.style.display = 'flex';
+        if (!keepBase) { const cc = el('card-content'); if (cc) cc.scrollTop = 0; }
     } catch(e) { console.error("openPlayerCard Error:", e); }
 }
 
