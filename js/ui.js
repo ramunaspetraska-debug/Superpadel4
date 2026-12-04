@@ -225,6 +225,120 @@ function computeBestPartner(matchesArr, playersArr, name) {
     return { partnerName, text: `(${bp.w} perg.${tiesTxt} iš ${bp.mp} · ${sdTxt})` };
 }
 
+// Blogiausiai sekęsi partneris — atvirkščias computeBestPartner rikiavimas. Rodomas tik kai partnerių >= 2
+// ir su tuo partneriu ne visi mačai laimėti (kitaip „mažiausiai sekėsi" neturi prasmės).
+function computeWorstPartner(matchesArr, playersArr, name) {
+    const list = calculatePairsResults(matchesArr, playersArr).filter(x => x.p1?.name === name || x.p2?.name === name);
+    if (list.length < 2) return null;
+    const smooth = p => ((p.w || 0) + 0.5 * (p.t || 0) + 1) / ((p.mp || 0) + 2);
+    list.sort((a,b) => (smooth(a) - smooth(b)) || ((a.sd || 0) - (b.sd || 0)) || (b.mp - a.mp));
+    const wp = list[0];
+    if (!(wp.l > 0 || wp.t > 0)) return null;
+    const sd = wp.sd || 0;
+    const tiesTxt = (wp.t > 0) ? `, ${wp.t} lyg.` : '';
+    return { partnerName: esc((wp.p1.name === name) ? wp.p2.name : wp.p1.name), text: `(${wp.w} perg.${tiesTxt} iš ${wp.mp} · ${(sd > 0 ? '+' : '') + sd})` };
+}
+
+// Finalų podiumas (1–3 vietų komandos) — naudoja ir „Turnyro čempionai" blokas, ir žaidėjo kortelė.
+function finalsPodium(matchesArr) {
+    const ff = safeArr(matchesArr).filter(m => m && m.isFinal && m.finished);
+    if (!ff.length) return null;
+    let first = null, second = null, third = null;
+    const gf = ff.find(m => m.finalTitle === "🏆 DIDYSIS FINALAS");
+    if (gf) {
+        const s1 = gf.score1 || 0, s2 = gf.score2 || 0;
+        if (s1 >= s2) { first = gf.team1; second = gf.team2; } else { first = gf.team2; second = gf.team1; }
+    }
+    const sf = ff.find(m => m.finalTitle === "🥉 MAŽASIS FINALAS");
+    if (sf) { const s1 = sf.score1 || 0, s2 = sf.score2 || 0; third = s1 >= s2 ? sf.team1 : sf.team2; }
+    if (!first) { const f = ff[0], s1 = f.score1 || 0, s2 = f.score2 || 0; first = s1 >= s2 ? f.team1 : f.team2; second = s1 >= s2 ? f.team2 : f.team1; }
+    return { first, second, third };
+}
+
+function teamHasName(team, name) { return safeArr(team).some(p => p && p.name === name); }
+
+// Žaidėjo vieta turnyre — TA PATI tvarka kaip rezultatų lentelėje (renderLeaderboard): calculateResults,
+// turnyro rikiavimo būdas (taškai/pergalės), lygiems — žaidėjų sąrašo tvarka; fiksuotose porose — poros vieta.
+function playerPlaceIn(matchesArr, playersArr, tSettings, name) {
+    const isF = !!(tSettings && tSettings.format === 'fixed');
+    const byWins = !!(tSettings && tSettings.rankingMode === 'wins');
+    const safeP = safeArr(playersArr);
+    const idx = new Map();
+    if (isF) { for (let i = 0; i + 1 < safeP.length; i += 2) idx.set(safeP[i].id + '_' + safeP[i+1].id, i); }
+    else safeP.forEach((p, i) => { if (p && !idx.has(p.id)) idx.set(p.id, i); });
+    const ord = r => idx.has(r.id) ? idx.get(r.id) : 1e9;
+    const table = calculateResults(matchesArr, safeP, isF)
+        .sort((a,b) => (byWins ? (b.lp - a.lp || b.dif - a.dif) : (b.sw - a.sw || b.dif - a.dif)) || (ord(a) - ord(b)));
+    const i = table.findIndex(r => isF ? (r.p1?.name === name || r.p2?.name === name) : r.name === name);
+    if (i < 0) return null;
+    const pod = finalsPodium(matchesArr);
+    let finalsPlace = 0;
+    if (pod) finalsPlace = teamHasName(pod.first, name) ? 1 : teamHasName(pod.second, name) ? 2 : teamHasName(pod.third, name) ? 3 : 0;
+    // Galutinė vieta: jei žaisti finalai — iš finalų (nepatekęs į podiumą — be prizinės vietos), kitaip — lentelės.
+    const finalPlace = pod ? finalsPlace : (i + 1);
+    return { place: i + 1, of: table.length, hasFinals: !!pod, finalsPlace, finalPlace };
+}
+
+// Kortelės apimties turnyrai chronologine tvarka: { matches, players, settings, done }.
+// done — turnyras baigtas (išsaugotas ankstesnis arba visi mačai sužaisti) — tik tokie skaičiuojami trofėjams.
+function cardTournaments(scope) {
+    const allDone = ms => { const a = safeArr(ms).filter(Boolean); return a.length > 0 && a.every(m => m.finished); };
+    const cur = { matches: safeArr(matches), players: safeArr(players), settings: (typeof settings !== 'undefined' ? settings : ds) };
+    cur.done = allDone(cur.matches);
+    if (scope === 'CURRENT') return [cur];
+    if (scope === 'ALL') {
+        const past = safeArr(savedTournaments).filter(t => t && t.id !== currentTid)
+            .map(t => ({ matches: safeArr(t.matches), players: safeArr(t.players), settings: { ...ds, ...(t.settings || {}) }, done: true, ts: new Date(t.date).getTime() || 0 }))
+            .sort((a,b) => a.ts - b.ts);
+        return [...past, cur];
+    }
+    const t = safeArr(savedTournaments).find(x => x && x.id === scope); if (!t) return [];
+    return [{ matches: safeArr(t.matches), players: safeArr(t.players), settings: { ...ds, ...(t.settings || {}) }, done: t.id !== currentTid || allDone(t.matches) }];
+}
+
+// Žaidėjo sužaisti mačai chronologiškai (turnyrų tvarka → raundas → finalai paskutiniai).
+function playerMatchLog(tours, name) {
+    const log = [];
+    const rk = m => (m.isFinal ? 1e6 : 0) + (Number(m.round) || 0);
+    tours.forEach(t => {
+        safeArr(t.matches).map((m, i) => ({ m, i }))
+            .filter(x => x.m && x.m.finished && (teamHasName(x.m.team1, name) || teamHasName(x.m.team2, name)))
+            .sort((a,b) => (rk(a.m) - rk(b.m)) || (a.i - b.i))
+            .forEach(({ m }) => {
+                const mine1 = teamHasName(m.team1, name);
+                const myS = Number(mine1 ? m.score1 : m.score2) || 0, enS = Number(mine1 ? m.score2 : m.score1) || 0;
+                log.push({
+                    myS, enS, res: myS > enS ? 'W' : (myS < enS ? 'L' : 'T'),
+                    partners: safeArr(mine1 ? m.team1 : m.team2).filter(p => p && p.name !== name).map(p => p.name),
+                    opponents: safeArr(mine1 ? m.team2 : m.team1).filter(p => p && p.name).map(p => p.name)
+                });
+            });
+    });
+    return log;
+}
+
+// Nemezidė — varžovas, prieš kurį sekėsi blogiausiai (suglodinta pergalių dalis), tik jei jam pralaimėta bent kartą.
+function computeNemesis(log) {
+    const opp = new Map();
+    log.forEach(r => r.opponents.forEach(n => {
+        if (!opp.has(n)) opp.set(n, { name: n, mp: 0, w: 0, t: 0, l: 0, sd: 0 });
+        const o = opp.get(n); o.mp++; o.sd += r.myS - r.enS;
+        if (r.res === 'W') o.w++; else if (r.res === 'L') o.l++; else o.t++;
+    }));
+    const smooth = o => (o.w + 0.5 * o.t + 1) / (o.mp + 2);
+    const list = Array.from(opp.values()).filter(o => o.l > 0)
+        .sort((a,b) => (smooth(a) - smooth(b)) || (a.sd - b.sd) || (b.mp - a.mp));
+    return list[0] || null;
+}
+
+// „pergalė / pergalės / pergalių" pagal skaičių
+function ltPergales(n) {
+    const d = n % 10, dd = n % 100;
+    if (d === 1 && dd !== 11) return 'pergalė';
+    if (d >= 2 && d <= 9 && !(dd >= 11 && dd <= 19)) return 'pergalės';
+    return 'pergalių';
+}
+
 // scope: 'ALL' — visi turnyrai (numatyta, turnyro lentelėje); 'CURRENT' — dabartinis turnyras;
 // kitaip — išsaugoto turnyro id (statistikos lango filtras).
 function openPlayerCard(name, scope) {
@@ -250,6 +364,43 @@ function openPlayerCard(name, scope) {
         const tournBP = computeBestPartner(tournMatches, uP, name);
         let bestPartner = careerBP ? careerBP.partnerName : "Nėra";
         let maxText = careerBP ? careerBP.text : "";
+
+        // ===== Papildoma statistika (vieta ir taškai → forma → partneriai/nemezidė → rekordai) =====
+        const tours = cardTournaments(scope);
+        const log = playerMatchLog(tours, name);
+        const worstBP = computeWorstPartner(cM, uP, name);
+        const nemesis = computeNemesis(log);
+        const medal = p => p === 1 ? '🥇' : p === 2 ? '🥈' : p === 3 ? '🥉' : '';
+        let placeBig = '–', placeCap = 'Vieta', trophyLine = '';
+        if (scope === 'ALL') {
+            let played = 0, won = 0, podiums = 0;
+            tours.forEach(t => {
+                if (!safeArr(t.matches).some(m => m && m.finished && (teamHasName(m.team1, name) || teamHasName(m.team2, name)))) return;
+                played++;
+                if (!t.done) return; // nebaigto turnyro vieta dar nesuskaičiuojama trofėjams
+                const pl = playerPlaceIn(t.matches, t.players, t.settings, name);
+                if (pl && pl.finalPlace >= 1 && pl.finalPlace <= 3) { podiums++; if (pl.finalPlace === 1) won++; }
+            });
+            placeBig = String(played); placeCap = 'Turnyrai';
+            if (podiums > 0) trophyLine = (won > 0 ? `🥇 Laimėti turnyrai: <b>${won}</b> · ` : '') + `🏅 Prizinės vietos: <b>${podiums}</b>`;
+        } else if (tours[0]) {
+            const pl = playerPlaceIn(tours[0].matches, tours[0].players, tours[0].settings, name);
+            if (pl && pl.hasFinals && pl.finalsPlace) { placeBig = `${medal(pl.finalsPlace)}${pl.finalsPlace}`; placeCap = 'Vieta (finalai)'; }
+            else if (pl && pl.hasFinals) { placeBig = String(pl.place); placeCap = 'Vieta lentelėje'; }
+            else if (pl) { placeBig = `${medal(pl.place)}${pl.place}`; placeCap = `Vieta iš ${pl.of}`; }
+        }
+        const dif = stats.dif || 0;
+        const difTxt = (dif > 0 ? '+' : '') + dif;
+        const difColor = dif > 0 ? 'text-green-600' : (dif < 0 ? 'text-red-500' : 'text-slate-500');
+        const avgPts = stats.mp > 0 ? (stats.sw / stats.mp).toFixed(1).replace('.', ',') : '0';
+        const last5 = log.slice(-5);
+        let streak = 0; for (let i = log.length - 1; i >= 0 && log[i].res === 'W'; i--) streak++;
+        let bestStreak = 0, run = 0; log.forEach(r => { run = r.res === 'W' ? run + 1 : 0; if (run > bestStreak) bestStreak = run; });
+        let bigWin = null; log.forEach(r => { if (r.res === 'W' && (!bigWin || (r.myS - r.enS) >= (bigWin.myS - bigWin.enS))) bigWin = r; });
+        const dot = r => r.res === 'W' ? '<span class="w-6 h-6 rounded-full bg-green-500 text-white text-[11px] font-black flex items-center justify-center" title="Laimėta">✓</span>'
+            : r.res === 'L' ? '<span class="w-6 h-6 rounded-full bg-red-500 text-white text-[11px] font-black flex items-center justify-center" title="Pralaimėta">✕</span>'
+            : '<span class="w-6 h-6 rounded-full bg-slate-300 text-white text-[11px] font-black flex items-center justify-center" title="Lygiosios">=</span>';
+        const nemSd = nemesis ? ((nemesis.sd > 0 ? '+' : '') + nemesis.sd) : '';
 
         let globalRating = 300;
         let tierName = "D (Naujokas)";
@@ -282,8 +433,22 @@ function openPlayerCard(name, scope) {
                     <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner relative"><div class="h-full ${barColor} transition-all duration-1000 ease-out rounded-full" style="width: ${(globalRating / 1000) * 100}%"></div></div>
                 </div>
                 <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 border-t border-slate-100 pt-4">${esc(statTitle)}</p>
+                <div class="grid grid-cols-3 gap-2 mb-2">
+                    <div class="bg-amber-50 px-1 py-3 rounded-2xl border border-amber-100"><div class="text-2xl font-black text-amber-600 whitespace-nowrap">${placeBig}</div><div class="text-[8px] font-black text-amber-600 uppercase tracking-wider leading-tight mt-0.5">${placeCap}</div></div>
+                    <div class="bg-slate-50 px-1 py-3 rounded-2xl border border-slate-100"><div class="text-2xl font-black text-slate-800">${stats.sw || 0}</div><div class="text-[8px] font-black text-slate-400 uppercase tracking-wider leading-tight mt-0.5">Taškai</div></div>
+                    <div class="bg-slate-50 px-1 py-3 rounded-2xl border border-slate-100"><div class="text-2xl font-black ${difColor}">${difTxt}</div><div class="text-[8px] font-black text-slate-400 uppercase tracking-wider leading-tight mt-0.5">Taškų skirtumas</div></div>
+                </div>
+                <div class="text-[10px] font-bold text-slate-400 mb-${trophyLine ? '2' : '4'}">Vidutiniškai <b class="text-slate-600">${avgPts}</b> tšk. per mačą</div>
+                ${trophyLine ? `<div class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 mb-4">${trophyLine}</div>` : ''}
                 <div class="grid grid-cols-2 gap-4 mb-5"><div class="bg-slate-50 p-4 rounded-2xl border border-slate-100"><div class="text-3xl font-black text-slate-800">${stats.mp}</div><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Mačai</div></div><div class="bg-green-50 p-4 rounded-2xl border border-green-100"><div class="text-3xl font-black text-green-600">${winPerc}%</div><div class="text-[9px] font-black text-green-600 uppercase tracking-widest">Pergalės</div></div></div>
                 <div class="flex justify-center gap-6 mb-6 font-bold text-sm"><div class="text-center"><span class="block text-green-600 text-xl">${stats.w}</span><span class="text-[9px] text-slate-400 uppercase">Laimėta</span></div><div class="text-center"><span class="block text-slate-400 text-xl">${stats.t}</span><span class="text-[9px] text-slate-400 uppercase">Lygios</span></div><div class="text-center"><span class="block text-red-500 text-xl">${stats.l}</span><span class="text-[9px] text-slate-400 uppercase">Pralaimėta</span></div></div>
+                ${last5.length ? `<div class="bg-slate-50 rounded-xl border border-slate-100 px-3 py-2 mb-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="text-left"><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Forma</div><div class="text-[8px] font-bold text-slate-300">naujausias dešinėje</div></div>
+                        <div class="flex items-center gap-1">${last5.map(dot).join('')}</div>
+                    </div>
+                    ${streak >= 2 ? `<div class="text-[11px] font-black text-orange-600 mt-1.5">🔥 ${streak} ${ltPergales(streak)} iš eilės</div>` : ''}
+                </div>` : ''}
                 <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-100">
                     <div class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-2">Geriausias Partneris</div>
                     <div class="space-y-2">
@@ -297,6 +462,32 @@ function openPlayerCard(name, scope) {
                         </div>
                     </div>
                 </div>
+                ${(worstBP || nemesis) ? `<div class="bg-rose-50 p-3 rounded-xl border border-rose-100 mt-3">
+                    <div class="text-[9px] font-black text-rose-400 uppercase tracking-widest mb-2">Sunkiausi iššūkiai</div>
+                    <div class="space-y-2">
+                        ${worstBP ? `<div class="flex items-baseline justify-between gap-2">
+                            <span class="text-[9px] font-bold text-rose-300 uppercase tracking-wider text-left">Mažiausiai sekėsi su</span>
+                            <span class="font-bold text-rose-900 text-right">${worstBP.partnerName} <span class="text-xs text-rose-500 font-normal">${worstBP.text}</span></span>
+                        </div>` : ''}
+                        ${nemesis ? `<div class="flex items-baseline justify-between gap-2 ${worstBP ? 'pt-2 border-t border-rose-100' : ''}">
+                            <span class="text-[9px] font-bold text-rose-300 uppercase tracking-wider text-left">😈 Nemezidė</span>
+                            <span class="font-bold text-rose-900 text-right">${esc(nemesis.name)} <span class="text-xs text-rose-500 font-normal">(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})</span></span>
+                        </div>` : ''}
+                    </div>
+                </div>` : ''}
+                ${bigWin ? `<div class="bg-amber-50 p-3 rounded-xl border border-amber-100 mt-3">
+                    <div class="text-[9px] font-black text-amber-500 uppercase tracking-widest mb-2">Rekordai</div>
+                    <div class="space-y-2">
+                        <div class="flex items-baseline justify-between gap-2">
+                            <span class="text-[9px] font-bold text-amber-400 uppercase tracking-wider text-left">Didžiausia pergalė</span>
+                            <span class="font-bold text-amber-900 text-right">${bigWin.myS}:${bigWin.enS}${bigWin.partners.length ? ` <span class="text-xs text-amber-600 font-normal">(su ${bigWin.partners.map(esc).join(', ')})</span>` : ''}</span>
+                        </div>
+                        ${bestStreak >= 2 ? `<div class="flex items-baseline justify-between gap-2 pt-2 border-t border-amber-100">
+                            <span class="text-[9px] font-bold text-amber-400 uppercase tracking-wider text-left">Ilgiausia pergalių serija</span>
+                            <span class="font-bold text-amber-900 text-right">${bestStreak} iš eilės</span>
+                        </div>` : ''}
+                    </div>
+                </div>` : ''}
             </div>`;
         safeHTML('card-content', html); let mCard = el('modal-card'); if(mCard) mCard.style.display = 'flex';
     } catch(e) { console.error("openPlayerCard Error:", e); }
@@ -321,25 +512,10 @@ function renderLeaderboard() {
     const isF = (typeof settings !== 'undefined' && settings.format === 'fixed'); 
     const table = calculateResults(matches, players, isF); 
     const podiumContainer = el('podium-container');
-    const finishedFinals = safeArr(matches).filter(m => m.isFinal && m.finished);
-    
-    if (finishedFinals.length > 0 && podiumContainer) {
-        let firstPlace = null, secondPlace = null, thirdPlace = null;
-        const grandFinal = finishedFinals.find(m => m.finalTitle === "🏆 DIDYSIS FINALAS");
-        if (grandFinal) {
-            const s1 = grandFinal.score1 || 0, s2 = grandFinal.score2 || 0;
-            if (s1 >= s2) { firstPlace = grandFinal.team1; secondPlace = grandFinal.team2; }
-            else { firstPlace = grandFinal.team2; secondPlace = grandFinal.team1; }
-        }
-        const smallFinal = finishedFinals.find(m => m.finalTitle === "🥉 MAŽASIS FINALAS");
-        if (smallFinal) {
-            const s1 = smallFinal.score1 || 0, s2 = smallFinal.score2 || 0;
-            if (s1 >= s2) { thirdPlace = smallFinal.team1; } else { thirdPlace = smallFinal.team2; }
-        }
-        if (!firstPlace && finishedFinals.length > 0) {
-             const f = finishedFinals[0], s1 = f.score1 || 0, s2 = f.score2 || 0;
-             firstPlace = s1 >= s2 ? f.team1 : f.team2; secondPlace = s1 >= s2 ? f.team2 : f.team1;
-        }
+    const podium = finalsPodium(matches);
+
+    if (podium && podiumContainer) {
+        const firstPlace = podium.first, secondPlace = podium.second, thirdPlace = podium.third;
         let pHTML = `<div class="w-full px-4 space-y-2 mb-2"><h3 class="text-center font-black text-[10px] text-slate-400 uppercase tracking-widest mb-3">Turnyro Čempionai</h3>`;
         const getName = (team) => safeArr(team).map(p => esc(p.name)).join(' / ');
         if (firstPlace) pHTML += `<div class="flex items-center bg-gradient-to-r from-yellow-100 to-yellow-50 border border-yellow-200 rounded-2xl p-3 shadow-sm"><div class="text-2xl mr-3 drop-shadow-sm text-yellow-500"><i class="fa-solid fa-trophy"></i></div><div class="font-black text-yellow-700 text-sm truncate">${getName(firstPlace)}</div></div>`;
