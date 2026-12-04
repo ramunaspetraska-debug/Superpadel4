@@ -371,9 +371,10 @@ function openPlayerCard(name, scope) {
         const worstBP = computeWorstPartner(cM, uP, name);
         const nemesis = computeNemesis(log);
         const medal = p => p === 1 ? '🥇' : p === 2 ? '🥈' : p === 3 ? '🥉' : '';
-        let placeBig = '–', placeCap = 'Vieta', trophyLine = '';
+        const medalHtml = p => medal(p) ? `<span class="text-2xl align-middle">${medal(p)}</span>` : '';
+        let placeBig = '–', placeCap = 'Vieta', won = 0, podiums = 0;
         if (scope === 'ALL') {
-            let played = 0, won = 0, podiums = 0;
+            let played = 0;
             tours.forEach(t => {
                 if (!safeArr(t.matches).some(m => m && m.finished && (teamHasName(m.team1, name) || teamHasName(m.team2, name)))) return;
                 played++;
@@ -382,12 +383,11 @@ function openPlayerCard(name, scope) {
                 if (pl && pl.finalPlace >= 1 && pl.finalPlace <= 3) { podiums++; if (pl.finalPlace === 1) won++; }
             });
             placeBig = String(played); placeCap = 'Turnyrai';
-            if (podiums > 0) trophyLine = (won > 0 ? `🥇 Laimėti turnyrai: <b>${won}</b> · ` : '') + `🏅 Prizinės vietos: <b>${podiums}</b>`;
         } else if (tours[0]) {
             const pl = playerPlaceIn(tours[0].matches, tours[0].players, tours[0].settings, name);
-            if (pl && pl.hasFinals && pl.finalsPlace) { placeBig = `${medal(pl.finalsPlace)}${pl.finalsPlace}`; placeCap = 'Vieta (finalai)'; }
+            if (pl && pl.hasFinals && pl.finalsPlace) { placeBig = `${medalHtml(pl.finalsPlace)}${pl.finalsPlace}`; placeCap = 'Finalų vieta'; }
             else if (pl && pl.hasFinals) { placeBig = String(pl.place); placeCap = 'Vieta lentelėje'; }
-            else if (pl) { placeBig = `${medal(pl.place)}${pl.place}`; placeCap = `Vieta iš ${pl.of}`; }
+            else if (pl) { placeBig = `${medalHtml(pl.place)}${pl.place}`; placeCap = `Vieta iš ${pl.of}`; }
         }
         const dif = stats.dif || 0;
         const difTxt = (dif > 0 ? '+' : '') + dif;
@@ -401,6 +401,21 @@ function openPlayerCard(name, scope) {
             : r.res === 'L' ? '<span class="w-6 h-6 rounded-full bg-red-500 text-white text-[11px] font-black flex items-center justify-center" title="Pralaimėta">✕</span>'
             : '<span class="w-6 h-6 rounded-full bg-slate-300 text-white text-[11px] font-black flex items-center justify-center" title="Lygiosios">=</span>';
         const nemSd = nemesis ? ((nemesis.sd > 0 ? '+' : '') + nemesis.sd) : '';
+        // Dėžučių eilutės [pavadinimas, reikšmė (jau saugus HTML), smulkus prierašas] — ta pati forma kaip senojo „Geriausias partneris“ bloko
+        const boxRows = (rows, c, lab, sub) => rows.map((r, i) => `<div class="flex items-baseline justify-between gap-2 ${i ? `pt-2 border-t border-${c}-100` : ''}">
+                            <span class="text-[9px] font-bold text-${c}-${lab} uppercase tracking-wider text-left">${r[0]}</span>
+                            <span class="font-bold text-${c}-900 text-right">${r[1]}${r[2] ? ` <span class="text-xs text-${c}-${sub} font-normal">${r[2]}</span>` : ''}</span>
+                        </div>`).join('');
+        const peopleRows = [], extPeople = !!(worstBP || nemesis);
+        if (scope === 'ALL') peopleRows.push([extPeople ? 'Geriausias partneris' : 'Karjeros', bestPartner, maxText]);
+        peopleRows.push([!extPeople ? 'Šiame turnyre' : (scope === 'ALL' ? 'Šiame turnyre' : 'Geriausias partneris'), tournBP ? tournBP.partnerName : 'Nėra', tournBP ? tournBP.text : '']);
+        if (worstBP) peopleRows.push(['Mažiausiai sekėsi su', worstBP.partnerName, worstBP.text]);
+        if (nemesis) peopleRows.push(['😈 Nemezidė', esc(nemesis.name), `(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})`]);
+        const awardRows = [];
+        if (won > 0) awardRows.push(['Laimėti turnyrai', `🥇 ${won}`, '']);
+        if (podiums > 0) awardRows.push(['Prizinės vietos', String(podiums), '']);
+        if (bigWin) awardRows.push(['Didžiausia pergalė', `${bigWin.myS}:${bigWin.enS}`, bigWin.partners.length ? `(su ${bigWin.partners.map(esc).join(', ')})` : '']);
+        if (bestStreak >= 2) awardRows.push(['Ilgiausia pergalių serija', `${bestStreak} iš eilės`, '']);
 
         let globalRating = 300;
         let tierName = "D (Naujokas)";
@@ -433,59 +448,33 @@ function openPlayerCard(name, scope) {
                     <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner relative"><div class="h-full ${barColor} transition-all duration-1000 ease-out rounded-full" style="width: ${(globalRating / 1000) * 100}%"></div></div>
                 </div>
                 <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 border-t border-slate-100 pt-4">${esc(statTitle)}</p>
-                <div class="grid grid-cols-3 gap-2 mb-2">
-                    <div class="bg-amber-50 px-1 py-3 rounded-2xl border border-amber-100"><div class="text-2xl font-black text-amber-600 whitespace-nowrap">${placeBig}</div><div class="text-[8px] font-black text-amber-600 uppercase tracking-wider leading-tight mt-0.5">${placeCap}</div></div>
-                    <div class="bg-slate-50 px-1 py-3 rounded-2xl border border-slate-100"><div class="text-2xl font-black text-slate-800">${stats.sw || 0}</div><div class="text-[8px] font-black text-slate-400 uppercase tracking-wider leading-tight mt-0.5">Taškai</div></div>
-                    <div class="bg-slate-50 px-1 py-3 rounded-2xl border border-slate-100"><div class="text-2xl font-black ${difColor}">${difTxt}</div><div class="text-[8px] font-black text-slate-400 uppercase tracking-wider leading-tight mt-0.5">Taškų skirtumas</div></div>
+                <div class="grid grid-cols-3 gap-2 mb-5">
+                    <div class="bg-amber-50 px-1 py-4 rounded-2xl border border-amber-100"><div class="text-3xl font-black text-amber-600 whitespace-nowrap">${placeBig}</div><div class="text-[9px] font-black text-amber-600 uppercase tracking-wider leading-tight">${placeCap}</div></div>
+                    <div class="bg-slate-50 px-1 py-4 rounded-2xl border border-slate-100"><div class="text-3xl font-black text-slate-800">${stats.mp}</div><div class="text-[9px] font-black text-slate-400 uppercase tracking-wider leading-tight">Mačai</div></div>
+                    <div class="bg-green-50 px-1 py-4 rounded-2xl border border-green-100"><div class="text-3xl font-black text-green-600">${winPerc}%</div><div class="text-[9px] font-black text-green-600 uppercase tracking-wider leading-tight">Pergalės</div></div>
                 </div>
-                <div class="text-[10px] font-bold text-slate-400 mb-${trophyLine ? '2' : '4'}">Vidutiniškai <b class="text-slate-600">${avgPts}</b> tšk. per mačą</div>
-                ${trophyLine ? `<div class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 mb-4">${trophyLine}</div>` : ''}
-                <div class="grid grid-cols-2 gap-4 mb-5"><div class="bg-slate-50 p-4 rounded-2xl border border-slate-100"><div class="text-3xl font-black text-slate-800">${stats.mp}</div><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Mačai</div></div><div class="bg-green-50 p-4 rounded-2xl border border-green-100"><div class="text-3xl font-black text-green-600">${winPerc}%</div><div class="text-[9px] font-black text-green-600 uppercase tracking-widest">Pergalės</div></div></div>
-                <div class="flex justify-center gap-6 mb-6 font-bold text-sm"><div class="text-center"><span class="block text-green-600 text-xl">${stats.w}</span><span class="text-[9px] text-slate-400 uppercase">Laimėta</span></div><div class="text-center"><span class="block text-slate-400 text-xl">${stats.t}</span><span class="text-[9px] text-slate-400 uppercase">Lygios</span></div><div class="text-center"><span class="block text-red-500 text-xl">${stats.l}</span><span class="text-[9px] text-slate-400 uppercase">Pralaimėta</span></div></div>
-                ${last5.length ? `<div class="bg-slate-50 rounded-xl border border-slate-100 px-3 py-2 mb-3">
-                    <div class="flex items-center justify-between gap-2">
-                        <div class="text-left"><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Forma</div><div class="text-[8px] font-bold text-slate-300">naujausias dešinėje</div></div>
-                        <div class="flex items-center gap-1">${last5.map(dot).join('')}</div>
-                    </div>
-                    ${streak >= 2 ? `<div class="text-[11px] font-black text-orange-600 mt-1.5">🔥 ${streak} ${ltPergales(streak)} iš eilės</div>` : ''}
+                <div class="grid grid-cols-3 gap-y-4 mb-5 font-bold text-sm">
+                    <div class="text-center"><span class="block text-green-600 text-xl">${stats.w}</span><span class="text-[9px] text-slate-400 uppercase">Laimėta</span></div>
+                    <div class="text-center"><span class="block text-slate-400 text-xl">${stats.t}</span><span class="text-[9px] text-slate-400 uppercase">Lygios</span></div>
+                    <div class="text-center"><span class="block text-red-500 text-xl">${stats.l}</span><span class="text-[9px] text-slate-400 uppercase">Pralaimėta</span></div>
+                    <div class="text-center"><span class="block text-slate-800 text-xl">${stats.sw || 0}</span><span class="text-[9px] text-slate-400 uppercase">Taškai</span></div>
+                    <div class="text-center"><span class="block ${difColor} text-xl">${difTxt}</span><span class="text-[9px] text-slate-400 uppercase">Skirtumas</span></div>
+                    <div class="text-center"><span class="block text-slate-800 text-xl">${avgPts}</span><span class="text-[9px] text-slate-400 uppercase">Vid. per mačą</span></div>
+                </div>
+                ${last5.length ? `<div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-4 mb-5 px-1">
+                    <div class="text-left"><div class="text-[9px] font-black text-slate-400 uppercase tracking-widest">Forma</div>${streak >= 2 ? `<div class="text-[11px] font-black text-orange-600">🔥 ${streak} ${ltPergales(streak)} iš eilės</div>` : `<div class="text-[9px] font-bold text-slate-300">naujausias dešinėje</div>`}</div>
+                    <div class="flex items-center gap-1">${last5.map(dot).join('')}</div>
                 </div>` : ''}
                 <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-100">
-                    <div class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-2">Geriausias Partneris</div>
+                    <div class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-2">${extPeople ? 'Partneriai ir varžovai' : 'Geriausias Partneris'}</div>
                     <div class="space-y-2">
-                        ${scope === 'ALL' ? `<div class="flex items-baseline justify-between gap-2">
-                            <span class="text-[9px] font-bold text-indigo-300 uppercase tracking-wider">Karjeros</span>
-                            <span class="font-bold text-indigo-900 text-right">${bestPartner} <span class="text-xs text-indigo-500 font-normal">${maxText}</span></span>
-                        </div>` : ''}
-                        <div class="flex items-baseline justify-between gap-2 ${scope === 'ALL' ? 'pt-2 border-t border-indigo-100' : ''}">
-                            <span class="text-[9px] font-bold text-indigo-300 uppercase tracking-wider">Šiame turnyre</span>
-                            <span class="font-bold text-indigo-900 text-right">${tournBP ? tournBP.partnerName : "Nėra"} <span class="text-xs text-indigo-500 font-normal">${tournBP ? tournBP.text : ""}</span></span>
-                        </div>
+                        ${boxRows(peopleRows, 'indigo', 300, 500)}
                     </div>
                 </div>
-                ${(worstBP || nemesis) ? `<div class="bg-rose-50 p-3 rounded-xl border border-rose-100 mt-3">
-                    <div class="text-[9px] font-black text-rose-400 uppercase tracking-widest mb-2">Sunkiausi iššūkiai</div>
+                ${awardRows.length ? `<div class="bg-amber-50 p-3 rounded-xl border border-amber-100 mt-3">
+                    <div class="text-[9px] font-black text-amber-500 uppercase tracking-widest mb-2">Pasiekimai</div>
                     <div class="space-y-2">
-                        ${worstBP ? `<div class="flex items-baseline justify-between gap-2">
-                            <span class="text-[9px] font-bold text-rose-300 uppercase tracking-wider text-left">Mažiausiai sekėsi su</span>
-                            <span class="font-bold text-rose-900 text-right">${worstBP.partnerName} <span class="text-xs text-rose-500 font-normal">${worstBP.text}</span></span>
-                        </div>` : ''}
-                        ${nemesis ? `<div class="flex items-baseline justify-between gap-2 ${worstBP ? 'pt-2 border-t border-rose-100' : ''}">
-                            <span class="text-[9px] font-bold text-rose-300 uppercase tracking-wider text-left">😈 Nemezidė</span>
-                            <span class="font-bold text-rose-900 text-right">${esc(nemesis.name)} <span class="text-xs text-rose-500 font-normal">(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})</span></span>
-                        </div>` : ''}
-                    </div>
-                </div>` : ''}
-                ${bigWin ? `<div class="bg-amber-50 p-3 rounded-xl border border-amber-100 mt-3">
-                    <div class="text-[9px] font-black text-amber-500 uppercase tracking-widest mb-2">Rekordai</div>
-                    <div class="space-y-2">
-                        <div class="flex items-baseline justify-between gap-2">
-                            <span class="text-[9px] font-bold text-amber-400 uppercase tracking-wider text-left">Didžiausia pergalė</span>
-                            <span class="font-bold text-amber-900 text-right">${bigWin.myS}:${bigWin.enS}${bigWin.partners.length ? ` <span class="text-xs text-amber-600 font-normal">(su ${bigWin.partners.map(esc).join(', ')})</span>` : ''}</span>
-                        </div>
-                        ${bestStreak >= 2 ? `<div class="flex items-baseline justify-between gap-2 pt-2 border-t border-amber-100">
-                            <span class="text-[9px] font-bold text-amber-400 uppercase tracking-wider text-left">Ilgiausia pergalių serija</span>
-                            <span class="font-bold text-amber-900 text-right">${bestStreak} iš eilės</span>
-                        </div>` : ''}
+                        ${boxRows(awardRows, 'amber', 400, 600)}
                     </div>
                 </div>` : ''}
             </div>`;
