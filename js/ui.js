@@ -415,7 +415,7 @@ function openPlayerCard(name, scope, keepBase) {
         const peopleRows = [], extPeople = !!(worstBP || nemesis);
         if (scope === 'ALL') peopleRows.push([extPeople ? 'Geriausias partneris' : 'Karjeros', bestPartner, maxText]);
         peopleRows.push([(scope === 'ALL' || !extPeople) ? 'Šiame turnyre' : 'Geriausias partneris', tournBP ? tournBP.partnerName : 'Nėra', tournBP ? tournBP.text : '']);
-        if (worstBP) peopleRows.push(['Mažiausiai sekėsi su', worstBP.partnerName, worstBP.text]);
+        if (worstBP) peopleRows.push(['Blogiausias partneris', worstBP.partnerName, worstBP.text]);
         if (nemesis) peopleRows.push(['Nemezidė', esc(nemesis.name), `(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})`]);
         const awardRows = [];
         if (won > 0) awardRows.push(['Laimėti turnyrai', String(won), '']);
