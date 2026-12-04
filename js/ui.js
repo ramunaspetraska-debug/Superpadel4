@@ -489,16 +489,16 @@ function openPlayerCard(name, scope, keepBase) {
                 </div>` : ''}
                 <div class="pt-4 ${awardRows.length ? 'pb-3 border-b border-slate-200' : ''}">
                     ${sectionTitle(extPeople ? 'Partneriai ir varžovai' : 'Geriausias partneris')}
-                    ${peopleRows.map(r => `<div class="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-3 items-baseline py-2 border-b border-slate-100 last:border-0">
-                        <div class="text-sm text-slate-500">${r[0]}</div>
-                        <div class="text-sm text-slate-600"><span class="text-base font-black text-slate-900">${r[1]}</span>${r[2] ? ' ' + r[2] : ''}</div>
+                    ${peopleRows.map(r => `<div class="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-2 items-baseline py-2 border-b border-slate-100 last:border-0">
+                        <div class="text-[13px] text-slate-500">${r[0]}</div>
+                        <div class="text-xs text-slate-600"><span class="text-[15px] font-black text-slate-900">${r[1]}</span>${r[2] ? ' ' + r[2] : ''}</div>
                     </div>`).join('')}
                 </div>
                 ${awardRows.length ? `<div class="pt-4">
                     ${sectionTitle('Pasiekimai')}
                     ${awardRows.map(r => `<div class="flex items-baseline justify-between gap-3 py-2 border-b border-slate-100 last:border-0">
-                        <div class="text-sm text-slate-500">${r[0]}</div>
-                        <div class="text-right min-w-0"><span class="text-lg font-black text-slate-900">${r[1]}</span>${r[2] ? ` <span class="text-sm text-slate-600 whitespace-normal">${r[2]}</span>` : ''}</div>
+                        <div class="text-[13px] text-slate-500">${r[0]}</div>
+                        <div class="text-right min-w-0"><span class="text-base font-black text-slate-900">${r[1]}</span>${r[2] ? ` <span class="text-xs text-slate-600">${r[2]}</span>` : ''}</div>
                     </div>`).join('')}
                 </div>` : ''}
             </div>`;
