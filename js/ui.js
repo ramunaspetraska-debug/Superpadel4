@@ -803,13 +803,28 @@ function releaseWakeLock() {
     try { if (wakeLock) { wakeLock.release(); wakeLock = null; } } catch (e) {}
 }
 function getAudioCtx() {
-    if (!globalAudioCtx) {
+    if (!globalAudioCtx || globalAudioCtx.state === 'closed') {
         // iPhone: kad garsai skambėtų ir įjungus tylųjį („Silent") jungiklį (Safari 16.4+; kitur — ignoruojama)
         try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
         globalAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }
-    if (globalAudioCtx.state === 'suspended') { try { globalAudioCtx.resume(); } catch (e) {} }
+    // 'suspended' arba 'interrupted' (pvz. po telefono skambučio) — bandome pažadinti
+    wakeAudio();
     return globalAudioCtx;
+}
+function wakeAudio() {
+    try { if (globalAudioCtx && globalAudioCtx.state !== 'running' && globalAudioCtx.state !== 'closed') { const p = globalAudioCtx.resume(); if (p && p.catch) p.catch(() => {}); } } catch (e) {}
+}
+// Jei garsas po skambučio ar kito pertraukimo „užstrigo" (nepavyksta pažadinti) — sukuriam naują garso variklį,
+// kad kitas sirenos švilpukas jau skambėtų (sirena kartojama kas 3 s).
+function audioHealthCheck() {
+    if (isMuted || !globalAudioCtx) return;
+    setTimeout(() => {
+        if (!globalAudioCtx || globalAudioCtx.state === 'running' || document.visibilityState !== 'visible') return;
+        const old = globalAudioCtx; globalAudioCtx = null;
+        try { old.close(); } catch (e) {}
+        try { getAudioCtx(); } catch (e) {}
+    }, 700);
 }
 
 // Kada skamba VIENINTELIS tarpinis įspėjimas: likus 2 min (mačui trumpesniam nei 10 min — likus 1 min).
@@ -879,19 +894,33 @@ function testTimerSounds() {
     setTimeout(playFinalWhistle, 2600);
 }
 
+// SIRENA. Kartojama kas 3 s, kol kas nors paspaudžia raudoną „stop" mygtuką (daugiausia ALARM_MAX_MS),
+// kad trumpas pertraukimas (įeinantis skambutis) jos „nesuvalgytų".
+// alarmAck — sirena sustabdyta ranka; alarmUnheard — sirena skambėjo, kol programa buvo paslėpta
+// (atsiliepus į skambutį, užrakinus telefoną) → grįžus į programą paleidžiama iš naujo.
+const ALARM_MAX_MS = 60000;
+let alarmAck = true, alarmUnheard = false, warnUnheard = false;
+function stopAlarmSound() {
+    if (alarmInterval) { clearInterval(alarmInterval); alarmInterval = null; }
+    if (alarmTimeout) { clearTimeout(alarmTimeout); alarmTimeout = null; }
+}
 function triggerAlarm() {
     if(alarmInterval) return;
-    playFinalWhistle(); alarmInterval = setInterval(playFinalWhistle, 3000); updateTimerUI();
-    alarmTimeout = setTimeout(() => { if(alarmInterval) { clearInterval(alarmInterval); alarmInterval = null; updateTimerUI(); } }, 5000);
+    alarmAck = false;
+    alarmUnheard = document.visibilityState !== 'visible';
+    playFinalWhistle(); audioHealthCheck();
+    alarmInterval = setInterval(playFinalWhistle, 3000); updateTimerUI();
+    alarmTimeout = setTimeout(() => { stopAlarmSound(); updateTimerUI(); }, ALARM_MAX_MS);
 }
 
 function toggleTimer() { 
     if(typeof settings !== 'undefined' && settings.winCondition==='score') return; 
-    if(alarmInterval) { clearInterval(alarmInterval); alarmInterval=null; if(alarmTimeout) { clearTimeout(alarmTimeout); alarmTimeout = null; } resetTimer(); return; } 
-    if(isRunning) { clearInterval(timerInterval); isRunning=false; } 
+    if(alarmInterval) { stopAlarmSound(); alarmAck = true; alarmUnheard = false; resetTimer(); return; }
+    if(isRunning) { clearInterval(timerInterval); isRunning=false; }
     else {
-        if(timeLeft <= 0) return; 
+        if(timeLeft <= 0) return;
         isRunning = true; endTime = Date.now() + (timeLeft * 1000);
+        alarmAck = true; alarmUnheard = false; warnUnheard = false;
         // Paleidus jau po įspėjimo ribos (pvz. po pauzės) — įspėjimo nekartojam
         warnFired = timeLeft <= warnAtSec();
         requestWakeLock();
@@ -900,7 +929,7 @@ function toggleTimer() {
             const d = Math.ceil((endTime - Date.now())/1000);
             if(d > 0) {
                 // Riba „<=", ne tiksli sekundė: jei telefonas akimirkai užstrigo ir peršoko sekundę, įspėjimas nepraleidžiamas
-                if (!warnFired && d <= warnAtSec()) { warnFired = true; playWarning(); }
+                if (!warnFired && d <= warnAtSec()) { warnFired = true; warnUnheard = document.visibilityState !== 'visible'; playWarning(); }
                 timeLeft = d; updateTimerUI();
             } else { timeLeft = 0; clearInterval(timerInterval); isRunning = false; triggerAlarm(); } 
         }, 1000); 
@@ -925,31 +954,34 @@ function updateTimerUI() {
 
 function resetTimer() { 
     timeLeft = (typeof settings !== 'undefined' ? settings.matchDuration : 12) * 60; isRunning = false; 
-    if(timerInterval) clearInterval(timerInterval); 
-    if(alarmInterval) { clearInterval(alarmInterval); alarmInterval = null; }
-    if(alarmTimeout) { clearTimeout(alarmTimeout); alarmTimeout = null; }
-    updateTimerUI(); 
+    if(timerInterval) clearInterval(timerInterval);
+    stopAlarmSound(); alarmAck = true; alarmUnheard = false; warnUnheard = false;
+    updateTimerUI();
 }
 
 function adjustTime(s) { if(!isRunning) { timeLeft = Math.max(0, timeLeft + s); updateTimerUI(); } }
 
-// Grįžus į programą (atrakinus telefoną / perjungus atgal): atnaujinam garsą, vėl paimam Wake Lock
-// ir, jei laikmatis jau pasibaigė kol buvom išėję — iškart paleidžiam sireną (o ne laukiam tiksėjimo).
+// Grįžus į programą (po skambučio, atrakinus telefoną / perjungus atgal): atnaujinam garsą, vėl paimam Wake Lock
+// ir, jei laikmatis pasibaigė kol buvom išėję, arba sirena skambėjo paslėptoje programoje (negirdėta) —
+// paleidžiam sireną iš naujo. Tas pats su 2 min. įspėjimu, jei laikas dar nesibaigė.
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') { if (alarmInterval) alarmUnheard = true; return; }
     requestWakeLock(); // visada vėl paimam – kad ekranas neužmigtų kol programa atidaryta
-    if (!isMuted && globalAudioCtx && globalAudioCtx.state === 'suspended') { try { globalAudioCtx.resume(); } catch(e){} }
+    if (!isMuted && globalAudioCtx && globalAudioCtx.state !== 'running') { wakeAudio(); audioHealthCheck(); }
     if (isRunning) {
         const d = Math.ceil((endTime - Date.now()) / 1000);
-        if (d > 0) { timeLeft = d; updateTimerUI(); }
-        else { timeLeft = 0; if (timerInterval) clearInterval(timerInterval); isRunning = false; triggerAlarm(); }
+        if (d > 0) { timeLeft = d; updateTimerUI(); if (warnUnheard) { warnUnheard = false; playWarning(); } }
+        else { timeLeft = 0; if (timerInterval) clearInterval(timerInterval); isRunning = false; stopAlarmSound(); triggerAlarm(); }
+    } else if (!alarmAck && alarmUnheard && timeLeft <= 0) {
+        stopAlarmSound(); triggerAlarm();
     }
 });
 
 // Kad programa NIEKADA neužmigtų kol atidaryta: paimam Wake Lock iškart ir per kiekvieną prisilietimą
 // (kai kurios naršyklės leidžia tik po vartotojo gesto; pakartotinis kvietimas saugus dėl !wakeLock sąlygos).
+// Prisilietimas kartu „pažadina" garsą, jei jis po pertraukimo liko sustabdytas.
 requestWakeLock();
-window.addEventListener('pointerdown', () => requestWakeLock());
+window.addEventListener('pointerdown', () => { requestWakeLock(); if (!isMuted) wakeAudio(); });
 
 function switchView(n) { 
     document.querySelectorAll('.view-section').forEach(e => e.classList.remove('active')); 

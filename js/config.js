@@ -1,4 +1,4 @@
-const APP_VERSION = 'v220';
+const APP_VERSION = 'v221';
 const DB_KEY = "padelio_pro_master"; 
 const REG_KEY = "padelio_pro_master_rooms"; 
 
