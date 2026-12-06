@@ -322,7 +322,7 @@ function playerMatchLog(tours, name) {
     return log;
 }
 
-// Nemezidė — varžovas, prieš kurį sekėsi blogiausiai (suglodinta pergalių dalis), tik jei jam pralaimėta bent kartą.
+// Baudėjas (anksčiau „Nemezidė") — varžovas, prieš kurį sekėsi blogiausiai (suglodinta pergalių dalis), tik jei jam pralaimėta bent kartą.
 function computeNemesis(log) {
     const opp = new Map();
     log.forEach(r => r.opponents.forEach(n => {
@@ -416,7 +416,7 @@ function openPlayerCard(name, scope, keepBase) {
         if (scope === 'ALL') peopleRows.push([extPeople ? 'Geriausias partneris' : 'Karjeros', bestPartner, maxText]);
         peopleRows.push([(scope === 'ALL' || !extPeople) ? 'Šiame turnyre' : 'Geriausias partneris', tournBP ? tournBP.partnerName : 'Nėra', tournBP ? tournBP.text : '']);
         if (worstBP) peopleRows.push(['Blogiausias partneris', worstBP.partnerName, worstBP.text]);
-        if (nemesis) peopleRows.push(['Nemezidė', esc(nemesis.name), `(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})`]);
+        if (nemesis) peopleRows.push(['Baudėjas', esc(nemesis.name), `(${nemesis.l} pralaim. iš ${nemesis.mp} · ${nemSd})`]);
         const awardRows = [];
         if (won > 0) awardRows.push(['Laimėti turnyrai', String(won), '']);
         if (podiums > 0) awardRows.push(['Prizinės vietos', String(podiums), '']);
